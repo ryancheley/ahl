@@ -13,12 +13,12 @@ A Python web scraping application that collects comprehensive game data from the
 
 ## Helpful Links
 
-- [Team season record](https://ahl-data.ryancheley.com/team/coachella-valley-firebirds): W-L-OTL-SOL, points %, home/away, last 10, streak for any regular season
-- [Compare seasons](https://ahl-data.ryancheley.com/compare?team=coachella-valley-firebirds): this season vs last at the same number of games played, with a points-by-game chart
-- [Year over Year Performance](https://ahl-data.ryancheley.com/my_database/yoy_performance?team=Coachella+Valley+Firebirds) (canned query)
-- [Team Performance By Game](https://ahl-data.ryancheley.com/my_database/team_performance_by_day?team=Coachella+Valley+Firebirds&season_id=94) (canned query)
-- [Browse all games](https://ahl-data.ryancheley.com/my_database/gamedata)
-- [Playoff bracket](https://ahl-data.ryancheley.com/playoffs)
+- [Team season record](https://ahl.ryancheley.com/team/coachella-valley-firebirds): W-L-OTL-SOL, points %, home/away, last 10, streak for any regular season
+- [Compare seasons](https://ahl.ryancheley.com/compare?team=coachella-valley-firebirds): this season vs last at the same number of games played, with a points-by-game chart
+- [Year over Year Performance](https://ahl.ryancheley.com/my_database/yoy_performance?team=Coachella+Valley+Firebirds) (canned query)
+- [Team Performance By Game](https://ahl.ryancheley.com/my_database/team_performance_by_day?team=Coachella+Valley+Firebirds&season_id=94) (canned query)
+- [Browse all games](https://ahl.ryancheley.com/my_database/gamedata)
+- [Playoff bracket](https://ahl.ryancheley.com/playoffs)
 
 Team results come from the `team_game_results` view: one row per team per
 regular-season final, with `result` (W/L/OTL/SOL), `points`, `gf`/`ga`,
@@ -147,7 +147,7 @@ The project uses SQLite for data storage:
 
 1. `program.py` scrapes the AHL website (lscluster.hockeytech.com)
 2. Updates `my_database.db` with raw game data
-3. Datasette provides interactive SQL interface at ahl-data.ryancheley.com
+3. Datasette provides interactive SQL interface at ahl.ryancheley.com
 
 ## Code Quality
 

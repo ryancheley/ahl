@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 A scraper (`program.py`) that loads AHL data from the HockeyTech API
 (lscluster.hockeytech.com) into `my_database.db` (SQLite, ~90 MB), served by
-**Datasette 0.65.6** at ahl-data.ryancheley.com. There is no Django app; ignore
+**Datasette 0.65.6** at ahl.ryancheley.com. There is no Django app; ignore
 any old references to `games.db`, `manage.py`, or Django.
 
 Deployed with Coolify (Traefik in front) on h-web-p-002 from the `Dockerfile`.

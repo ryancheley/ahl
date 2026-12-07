@@ -1,4 +1,4 @@
-# Hardening ahl-data.ryancheley.com
+# Hardening ahl.ryancheley.com
 
 The site is public and anonymous, and it shares h-web-p-002 with other services.
 The goal: under hostile or heavy traffic this site slows down or returns 429/400s,
@@ -103,7 +103,7 @@ higher-priority router that gives `?sql=` / `?_where=` requests a much lower lim
 traefik.http.middlewares.ahl-ratelimit-sql.ratelimit.average=1
 traefik.http.middlewares.ahl-ratelimit-sql.ratelimit.period=1s
 traefik.http.middlewares.ahl-ratelimit-sql.ratelimit.burst=5
-traefik.http.routers.ahl-sql.rule=Host(`ahl-data.ryancheley.com`) && (QueryRegexp(`sql`, `.+`) || QueryRegexp(`_where`, `.+`))
+traefik.http.routers.ahl-sql.rule=Host(`ahl.ryancheley.com`) && (QueryRegexp(`sql`, `.+`) || QueryRegexp(`_where`, `.+`))
 traefik.http.routers.ahl-sql.priority=1000
 traefik.http.routers.ahl-sql.entrypoints=https
 traefik.http.routers.ahl-sql.tls=true
@@ -125,7 +125,7 @@ case, add
 accepts traffic from Cloudflare IP ranges alone (otherwise the header can be spoofed).
 
 Cloudflare in front is worth it here: the data changes once a day, and pages now
-send `public, max-age=3600`. Add a Cache Rule marking `ahl-data.ryancheley.com/*`
+send `public, max-age=3600`. Add a Cache Rule marking `ahl.ryancheley.com/*`
 "Eligible for cache" (Cloudflare doesn't cache HTML by default) and repeat hits
 never reach the server. A free-plan rate-limiting rule on URLs containing `sql=`
 covers the expensive path at the edge.

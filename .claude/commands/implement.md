@@ -236,7 +236,7 @@ Document rollback strategy:
 - For database changes: identify SQLite schema rollback steps (my_database.db)
 - For scraper changes: note data quality impact and revert program.py if needed
 - Monitor GitHub Actions deployment workflow on merge
-- Monitor datasette endpoint (ahl-data.ryancheley.com) for data availability
+- Monitor datasette endpoint (ahl.ryancheley.com) for data availability
 
 ---
 
