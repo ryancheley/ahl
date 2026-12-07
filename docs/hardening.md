@@ -57,7 +57,7 @@ database/table that doesn't exist. They now point at the canned queries and page
 
 ## Datasette settings (Dockerfile CMD)
 
-Verified against `datasette --help-settings` (0.65.5) and `docs/settings.rst` at tag 0.65.5.
+Verified against `datasette --help-settings` and `docs/settings.rst` for 0.65.5 and 0.65.6 (the docs are identical).
 
 | Setting | Value | Why |
 |---|---|---|

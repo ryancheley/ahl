@@ -44,8 +44,8 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=20s --retries=3 \
     CMD curl -fsS -o /dev/null http://localhost:8001/-/versions.json || exit 1
 
 # Start datasette with database from persistent volume.
-# Hardening (verified against `datasette --help-settings` for 0.65.5 and the
-# 0.65.5 docs/settings.rst):
+# Hardening (verified against `datasette --help-settings` for 0.65.6 and the
+# 0.65.6 docs/settings.rst):
 #   num_sql_threads=2         at most 2 queries run at once; the rest queue
 #   sql_time_limit_ms=500     legit queries are <60ms; caps a bad query at 0.5s
 #                             (?_timelimit= can only lower it, never raise it)
