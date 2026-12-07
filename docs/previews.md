@@ -1,6 +1,6 @@
 # Coolify preview deployments
 
-Each pull request gets its own copy of the site at `https://<pr>.ahl-preview.ryancheley.com`.
+Each pull request gets its own copy of the site at `https://<pr>.ahl.ryancheley.com`.
 Coolify builds the PR branch, keeps it updated on every push, and deletes the
 preview when the PR is closed or merged. This replaces the old UAT server
 (h-web-t-002, retired).
@@ -24,10 +24,13 @@ Previews show the PR's code and schema against production data as of the last
 
 ## One-time setup in Coolify
 
-1. **DNS:** add `*.ahl-preview.ryancheley.com` as an `A` record pointing to h-web-p-002.
+1. **DNS:** `*.ahl.ryancheley.com` → h-web-p-002 (`hcloud_zone_rrset.ryancheley_wildcard_ahl_a`
+   in the infra repo).
 2. **App → Preview Deployments:**
-   - Enable preview deployments.
-   - Preview URL template: `{{pr_id}}.ahl-preview.ryancheley.com`
+   - Enable preview deployments (`is_preview_deployments_enabled` on
+     `coolify_application.ahl_data` in the infra repo, so an apply doesn't turn it off).
+   - Keep Coolify's default URL template, `{{pr_id}}.{{domain}}`. The OpenTofu
+     provider can't set the template, so the default keeps it out of the UI.
    - PR deployment access: **Repository members only**. A PR runs its code on
      the prod server, so don't allow fork PRs.
 3. **App → Environment Variables → Preview Deployment Environment Variables:**
