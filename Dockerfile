@@ -7,10 +7,10 @@ ENV TZ=America/Los_Angeles
 # which the non-root appuser cannot write to at runtime.
 ENV AHL_LOG_DIR=/app/logs
 
-# Install curl, datasette, and uv
+# curl is only for the HEALTHCHECK; datasette comes from the locked deps below
 RUN apt-get update && apt-get install -y curl && rm -rf /var/lib/apt/lists/*
 
-RUN pip install --no-cache-dir datasette uv
+RUN pip install --no-cache-dir uv
 
 WORKDIR /app
 
@@ -18,12 +18,10 @@ WORKDIR /app
 COPY pyproject.toml uv.lock ./
 COPY program.py monte_carlo.py retrain.py playoff_predictor.py playoff_simulations.py ./
 COPY plugins ./plugins
+COPY metadata.yaml serve.sh ./
 
-# Download metadata from GitHub
-RUN curl -L -o /app/metadata.yaml https://raw.githubusercontent.com/ryancheley/ahl/refs/heads/main/metadata.yaml
-
-# Compile and install dependencies from pyproject.toml using uv
-RUN uv pip compile pyproject.toml -o /tmp/requirements.txt && \
+# Install exactly what uv.lock pins (hash-checked), same as CI tests
+RUN uv export --frozen --no-dev --no-emit-project -o /tmp/requirements.txt && \
     uv pip install --python /usr/local/bin/python --no-cache-dir -r /tmp/requirements.txt
 
 # Create data directory for persistent database storage
@@ -40,13 +38,28 @@ USER appuser
 EXPOSE 8001
 
 # Health check
-HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-    CMD curl -f http://localhost:8001/ || exit 1
+# /-/versions.json runs no SQL, so it reports process health even while the
+# SQL thread pool is saturated (the index page counts every table).
+HEALTHCHECK --interval=30s --timeout=10s --start-period=20s --retries=3 \
+    CMD curl -fsS -o /dev/null http://localhost:8001/-/versions.json || exit 1
 
-# Start datasette with database from persistent volume
-# Start datasette with database from persistent volume
-CMD ["datasette", "serve", "/data/my_database.db", \
-     "--metadata", "/app/metadata.yaml", \
+# Start datasette with database from persistent volume.
+# Hardening (verified against `datasette --help-settings` for 0.65.6 and the
+# 0.65.6 docs/settings.rst):
+#   num_sql_threads=2         at most 2 queries run at once; the rest queue
+#   sql_time_limit_ms=500     legit queries are <60ms; caps a bad query at 0.5s
+#                             (?_timelimit= can only lower it, never raise it)
+#   max_returned_rows=1000    rows per query; also caps ?_size=
+#   default_page_size=50      table pages fetch 51 rows instead of 101
+#   facet_*_time_limit_ms     facets are off; belt and braces if re-enabled
+#   default_cache_ttl=3600    data changes daily; proxy/CDN can serve repeats
+#   allow_csv_stream/download off  no full-table CSV or 90 MB db downloads
+#   max_csv_mb=5              caps the non-streamed CSV export too
+# plugins/hardening.py also caps SQLite string/blob size (randomblob bombs).
+# serve.sh picks the db (a private copy in Coolify previews) and runs
+# `datasette serve <db>` with these options.
+ENTRYPOINT ["/app/serve.sh"]
+CMD ["--metadata", "/app/metadata.yaml", \
      "--host", "0.0.0.0", \
      "--port", "8001", \
      "--plugins-dir", "/app/plugins", \
@@ -55,4 +68,11 @@ CMD ["datasette", "serve", "/data/my_database.db", \
      "--setting", "allow_facet", "off", \
      "--setting", "allow_csv_stream", "off", \
      "--setting", "allow_download", "off", \
-     "--setting", "num_sql_threads", "2"]
+     "--setting", "num_sql_threads", "2", \
+     "--setting", "sql_time_limit_ms", "500", \
+     "--setting", "max_returned_rows", "1000", \
+     "--setting", "default_page_size", "50", \
+     "--setting", "facet_time_limit_ms", "100", \
+     "--setting", "facet_suggest_time_limit_ms", "20", \
+     "--setting", "default_cache_ttl", "3600", \
+     "--setting", "max_csv_mb", "5"]

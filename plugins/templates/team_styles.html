@@ -1,0 +1,29 @@
+<style>
+.team-container { max-width: 960px; margin: 0 auto; padding: 20px; }
+.team-form { margin: 15px 0 20px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.team-form select, .team-form button { padding: 6px 10px; border: 1px solid #ccc; border-radius: 4px; font-size: 14px; }
+.team-form button { background: #0066cc; color: white; border-color: #0066cc; cursor: pointer; }
+.sim-meta { background: #f0f7ff; padding: 10px 15px; border-radius: 6px; margin-bottom: 25px; font-size: 14px; color: #444; }
+.error-box { background: #fff3cd; border: 1px solid #ffc107; padding: 12px 16px; border-radius: 6px; margin: 20px 0; color: #856404; }
+.table-wrap { overflow-x: auto; }
+.standings-table { width: 100%; border-collapse: collapse; font-size: 14px; margin-bottom: 25px; }
+.standings-table th { background: #f0f0f0; padding: 9px 12px; text-align: center; font-weight: bold; color: #333; border-bottom: 2px solid #ddd; }
+.standings-table td { padding: 8px 12px; text-align: center; border-bottom: 1px solid #eee; white-space: nowrap; vertical-align: middle; }
+.standings-table td:first-child, .standings-table th:first-child { text-align: left; }
+.delta-pos { color: #1b5e20; font-weight: bold; }
+.delta-neg { color: #bf360c; font-weight: bold; }
+.result-W { color: #1b5e20; font-weight: bold; }
+.result-L { color: #bf360c; }
+.chart-box {
+    --series-1: #2a78d6; --series-2: #eb6834; --surface: #fcfcfb;
+    background: var(--surface); border: 1px solid #ddd; border-radius: 8px; padding: 12px; margin-bottom: 25px;
+}
+.points-chart { width: 100%; height: auto; }
+.points-chart .grid { stroke: #e6e6e3; stroke-width: 1; }
+.points-chart .tick { font-size: 11px; fill: #666; }
+.points-chart .end-label { font-size: 12px; fill: #333; }
+.points-chart .hit { fill: transparent; }
+.points-chart .hit:hover { fill: rgba(0, 0, 0, 0.08); }
+.legend { display: flex; gap: 18px; font-size: 13px; color: #333; margin-bottom: 6px; }
+.swatch { display: inline-block; width: 18px; height: 0; border-top: 2px solid; vertical-align: middle; margin-right: 6px; }
+</style>
