@@ -1,24 +1,50 @@
 """Datasette plugin for displaying AHL playoff bracket predictions."""
 
-import sqlite3
-from pathlib import Path
+import json
+from datetime import date
 
 from datasette import hookimpl
+from datasette.database import QueryInterrupted
 from datasette.utils.asgi import Response
 
-_docker_db = Path("/data/my_database.db")
-DB_PATH = (
-    _docker_db
-    if _docker_db.exists()
-    else Path(__file__).parent.parent / "my_database.db"
-)
+# Data changes once a day; let Traefik/Cloudflare absorb repeat hits.
+# Datasette swaps this for "private, no-store" on requests with cookies.
+CACHE_HEADERS = {"Cache-Control": "public, max-age=3600"}
 
 
-def get_db_connection():
-    """Get database connection."""
-    conn = sqlite3.connect(str(DB_PATH))
-    conn.row_factory = sqlite3.Row
-    return conn
+def _json(data, status=200):
+    headers = CACHE_HEADERS if status == 200 else {"Cache-Control": "no-store"}
+    return Response.json(data, status=status, headers=headers)
+
+
+def _parse_date(value):
+    """Return value if it is a YYYY-MM-DD date, else None."""
+    if not value or len(value) != 10:
+        return None
+    try:
+        return date.fromisoformat(value).isoformat()
+    except ValueError:
+        return None
+
+
+async def _latest_playoff_season_id(db):
+    """Latest playoff season - prefer actual playoffs over projections (999)."""
+    result = await db.execute(
+        """
+        SELECT playoff_season_id
+        FROM playoff_brackets
+        ORDER BY
+          CASE WHEN playoff_season_id = 999 THEN 1 ELSE 0 END ASC,
+          playoff_season_id DESC
+        LIMIT 1
+        """
+    )
+    return result.rows[0][0] if result.rows else 999
+
+
+async def _team_names(db):
+    result = await db.execute("SELECT team_id, name FROM team")
+    return {row["team_id"]: row["name"] for row in result.rows}
 
 
 @hookimpl
@@ -41,7 +67,10 @@ def register_routes():
 
 async def playoffs_view(request, datasette):
     """Render main playoff bracket page using template."""
-    return Response.html(await datasette.render_template("playoffs.html", {}))
+    return Response.html(
+        await datasette.render_template("playoffs.html", {}, request=request),
+        headers=CACHE_HEADERS,
+    )
 
 
 async def playoffs_data_api(request, datasette):
@@ -51,54 +80,26 @@ async def playoffs_data_api(request, datasette):
     Prioritizes actual playoffs over projections. Projections use playoff_season_id=999.
     Supports ?date=YYYY-MM-DD to get historical snapshots.
     """
+    db = datasette.get_database()
     try:
-        conn = get_db_connection()
-        cursor = conn.cursor()
-
-        # Get requested date from query params (default to today or latest snapshot)
-        requested_date = None
-        if hasattr(request, "query_string") and request.query_string:
-            # Parse query string manually
-            query_str = (
-                request.query_string
-                if isinstance(request.query_string, str)
-                else request.query_string.decode()
-            )
-            for param in query_str.split("&"):
-                if param.startswith("date="):
-                    requested_date = param.split("=", 1)[1]
-                    break
-
-        # Get the latest playoff season - prefer actual playoffs over projections (999)
-        cursor.execute(
-            """
-            SELECT playoff_season_id
-            FROM playoff_brackets
-            ORDER BY
-              CASE WHEN playoff_season_id = 999 THEN 1 ELSE 0 END ASC,
-              playoff_season_id DESC
-            LIMIT 1
-            """
-        )
-        season_row = cursor.fetchone()
-        playoff_season_id = season_row[0] if season_row else 999
+        # ?date=YYYY-MM-DD selects a historical snapshot; anything else = latest
+        requested_date = _parse_date(request.args.get("date"))
+        playoff_season_id = await _latest_playoff_season_id(db)
+        names = await _team_names(db)
 
         # Check if we should load from snapshot
         use_snapshot = False
         champion_probs = {}
+        snapshot_bracket = []
         if requested_date:
-            cursor.execute(
+            snapshot = await db.execute(
                 "SELECT bracket_json, champion_probs_json FROM playoff_prediction_snapshots WHERE playoff_season_id = ? AND snapshot_date = ? LIMIT 1",
                 [playoff_season_id, requested_date],
             )
-            snapshot_row = cursor.fetchone()
-            if snapshot_row:
+            if snapshot.rows:
                 use_snapshot = True
-                import json
-
-                # Load snapshot data
-                snapshot_bracket = json.loads(snapshot_row[0])
-                champion_probs = json.loads(snapshot_row[1])
+                snapshot_bracket = json.loads(snapshot.rows[0][0])
+                champion_probs = json.loads(snapshot.rows[0][1])
 
         is_projected = playoff_season_id == 999
 
@@ -112,34 +113,10 @@ async def playoffs_data_api(request, datasette):
             for bracket_item in snapshot_bracket:
                 series_id = bracket_item.get("series_id")
 
-                # Get team names
-                cursor.execute(
-                    "SELECT name FROM team WHERE team_id = ?",
-                    [bracket_item.get("higher_id")],
-                )
-                higher_name_row = cursor.fetchone()
-                higher_name = (
-                    higher_name_row[0]
-                    if higher_name_row
-                    else f"Team {bracket_item.get('higher_id')}"
-                )
-
-                if bracket_item.get("higher_id"):
-                    team_names[bracket_item.get("higher_id")] = higher_name
-
-                cursor.execute(
-                    "SELECT name FROM team WHERE team_id = ?",
-                    [bracket_item.get("lower_id")],
-                )
-                lower_name_row = cursor.fetchone()
-                lower_name = (
-                    lower_name_row[0]
-                    if lower_name_row
-                    else f"Team {bracket_item.get('lower_id')}"
-                )
-
-                if bracket_item.get("lower_id"):
-                    team_names[bracket_item.get("lower_id")] = lower_name
+                for key in ("higher_id", "lower_id"):
+                    team_id = bracket_item.get(key)
+                    if team_id:
+                        team_names[team_id] = names.get(team_id, f"Team {team_id}")
 
                 # Get prediction for this series if available
                 prediction = None
@@ -174,8 +151,7 @@ async def playoffs_data_api(request, datasette):
                     }
                 )
 
-            conn.close()
-            return Response.json(
+            return _json(
                 {
                     "series": series_list,
                     "team_names": team_names,
@@ -187,7 +163,7 @@ async def playoffs_data_api(request, datasette):
             )
 
         # Get all bracket series (current data, not snapshot)
-        cursor.execute(
+        all_series_result = await db.execute(
             """
             SELECT
                 pb.series_id,
@@ -206,7 +182,7 @@ async def playoffs_data_api(request, datasette):
             [playoff_season_id],
         )
 
-        all_series = cursor.fetchall()
+        all_series = all_series_result.rows
         series_list = []
         team_names = {}
 
@@ -215,9 +191,6 @@ async def playoffs_data_api(request, datasette):
         series_predictions = {}  # series_id -> prediction
         expected_winners = {}  # series_id -> team_id
         eliminated_teams = set()  # teams that have been eliminated
-
-        # Use separate cursor for lookups to avoid state issues
-        lookup_cursor = conn.cursor()
 
         for row in all_series:
             series_by_id[row["series_id"]] = row
@@ -228,7 +201,7 @@ async def playoffs_data_api(request, datasette):
             if higher_team_id and lower_team_id:
                 # Count actual wins between these two teams in playoff games
                 # Playoff seasons are those >= 80 and distinct from regular seasons
-                lookup_cursor.execute(
+                lookup = await db.execute(
                     """
                     SELECT
                         SUM(CASE WHEN home_team_id = ? AND home_team_score > away_team_score THEN 1 ELSE 0 END) +
@@ -250,7 +223,7 @@ async def playoffs_data_api(request, datasette):
                         higher_team_id,
                     ],
                 )
-                result = lookup_cursor.fetchone()
+                result = lookup.rows[0] if lookup.rows else None
                 if result and (
                     result[0] or result[1]
                 ):  # If there are any games between these teams
@@ -267,7 +240,7 @@ async def playoffs_data_api(request, datasette):
                         expected_winners[row["series_id"]] = lower_team_id
 
             # Get latest prediction for this series
-            lookup_cursor.execute(
+            lookup = await db.execute(
                 """
                 SELECT home_series_win_pct, away_series_win_pct, expected_games, games_dist_json
                 FROM playoff_series_predictions
@@ -277,7 +250,7 @@ async def playoffs_data_api(request, datasette):
                 """,
                 [row["series_id"]],
             )
-            pred_row = lookup_cursor.fetchone()
+            pred_row = lookup.rows[0] if lookup.rows else None
             if pred_row:
                 series_predictions[row["series_id"]] = {
                     "home_series_win_pct": pred_row[0],
@@ -314,7 +287,7 @@ async def playoffs_data_api(request, datasette):
                         expected_winners[row["series_id"]] = row["lower_seed_team_id"]
 
         # Get series relationship information to fill TBD slots
-        lookup_cursor.execute(
+        lookup = await db.execute(
             """
             SELECT series_id, source_series_a_id, source_series_b_id
             FROM playoff_brackets
@@ -323,7 +296,7 @@ async def playoffs_data_api(request, datasette):
             [playoff_season_id],
         )
         series_sources = {}  # series_id -> (source_a_id, source_b_id)
-        for series_id, source_a, source_b in lookup_cursor.fetchall():
+        for series_id, source_a, source_b in lookup.rows:
             series_sources[series_id] = (source_a, source_b)
 
         # Build series list with TBD slots filled with expected winners
@@ -343,27 +316,15 @@ async def playoffs_data_api(request, datasette):
                 candidate = expected_winners[source_a]
                 if candidate not in eliminated_teams:
                     higher_team_id = candidate
-                    lookup_cursor.execute(
-                        "SELECT name FROM team WHERE team_id = ?",
-                        [higher_team_id],
-                    )
-                    name_row = lookup_cursor.fetchone()
-                    higher_team_name = (
-                        name_row[0] if name_row else f"Team {higher_team_id}"
+                    higher_team_name = names.get(
+                        higher_team_id, f"Team {higher_team_id}"
                     )
 
             if not lower_team_id and source_b and source_b in expected_winners:
                 candidate = expected_winners[source_b]
                 if candidate not in eliminated_teams:
                     lower_team_id = candidate
-                    lookup_cursor.execute(
-                        "SELECT name FROM team WHERE team_id = ?",
-                        [lower_team_id],
-                    )
-                    name_row = lookup_cursor.fetchone()
-                    lower_team_name = (
-                        name_row[0] if name_row else f"Team {lower_team_id}"
-                    )
+                    lower_team_name = names.get(lower_team_id, f"Team {lower_team_id}")
 
             # Determine max games for this series based on round
             round_num = row["round_number"]
@@ -403,7 +364,7 @@ async def playoffs_data_api(request, datasette):
         champion_probs = {}
 
         # Load all series into memory for fast lookups
-        lookup_cursor.execute(
+        lookup = await db.execute(
             """
             SELECT pb.series_id, pb.round_number, pb.series_label, pb.higher_seed_team_id, pb.lower_seed_team_id,
                    pb.source_series_a_id, pb.source_series_b_id,
@@ -419,7 +380,7 @@ async def playoffs_data_api(request, datasette):
         series_by_id = {}
         series_by_round = {}  # round -> list of series
 
-        for row in lookup_cursor.fetchall():
+        for row in lookup.rows:
             series_id = row["series_id"]
             series_by_id[series_id] = {
                 "round": row["round_number"],
@@ -501,10 +462,7 @@ async def playoffs_data_api(request, datasette):
         if len(champion_probs) != 23:
             champion_probs = {}
 
-        lookup_cursor.close()
-        conn.close()
-
-        return Response.json(
+        return _json(
             {
                 "series": series_list,
                 "team_names": team_names,
@@ -514,32 +472,16 @@ async def playoffs_data_api(request, datasette):
             }
         )
 
-    except Exception as e:  # noqa: BLE001
-        return Response.json({"error": str(e)}, status=500)
+    except QueryInterrupted:
+        return _json({"error": "Query took too long"}, status=503)
 
 
 async def playoffs_dates_api(request, datasette):
     """API endpoint returning available snapshot dates for historical comparison."""
+    db = datasette.get_database()
     try:
-        conn = get_db_connection()
-        cursor = conn.cursor()
-
-        # Get the latest playoff season - prefer actual playoffs over projections (999)
-        cursor.execute(
-            """
-            SELECT playoff_season_id
-            FROM playoff_brackets
-            ORDER BY
-              CASE WHEN playoff_season_id = 999 THEN 1 ELSE 0 END ASC,
-              playoff_season_id DESC
-            LIMIT 1
-            """
-        )
-        season_row = cursor.fetchone()
-        playoff_season_id = season_row[0] if season_row else 999
-
-        # Get all available snapshot dates
-        cursor.execute(
+        playoff_season_id = await _latest_playoff_season_id(db)
+        result = await db.execute(
             """
             SELECT snapshot_date, snapshot_type, n_simulations, computed_at
             FROM playoff_prediction_snapshots
@@ -548,25 +490,16 @@ async def playoffs_dates_api(request, datasette):
             """,
             [playoff_season_id],
         )
+    except QueryInterrupted:
+        return _json({"error": "Query took too long"}, status=503)
 
-        dates = []
-        for row in cursor.fetchall():
-            dates.append(
-                {
-                    "date": row["snapshot_date"],
-                    "type": row["snapshot_type"],
-                    "simulations": row["n_simulations"],
-                    "computed_at": row["computed_at"],
-                }
-            )
-
-        conn.close()
-        return Response.json(
-            {
-                "dates": dates,
-                "playoff_season_id": playoff_season_id,
-            }
-        )
-
-    except Exception as e:  # noqa: BLE001
-        return Response.json({"error": str(e)}, status=500)
+    dates = [
+        {
+            "date": row["snapshot_date"],
+            "type": row["snapshot_type"],
+            "simulations": row["n_simulations"],
+            "computed_at": row["computed_at"],
+        }
+        for row in result.rows
+    ]
+    return _json({"dates": dates, "playoff_season_id": playoff_season_id})

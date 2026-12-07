@@ -13,9 +13,16 @@ services:
       - ./monte_carlo.py:/app/monte_carlo.py
     environment:
       - TZ=America/Los_Angeles
+    # Mirror the Coolify limits so `just smoke` sees production behaviour
+    deploy:
+      resources:
+        limits:
+          cpus: "1.5"
+          memory: 768M
+          pids: 256
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8001/"]
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:8001/-/versions.json"]
       interval: 30s
       timeout: 10s
       retries: 3
-      start_period: 5s
+      start_period: 20s

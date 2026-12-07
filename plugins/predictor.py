@@ -4,8 +4,8 @@ Provides routes and UI for predicting AHL game outcomes using cached team stats
 and official bias computations.
 """
 
+import asyncio
 import json
-import sqlite3
 import sys
 import urllib.parse
 from datetime import UTC, datetime
@@ -27,23 +27,12 @@ from monte_carlo import (
     run_simulation,
 )
 
-# Use /data/my_database.db in Docker/Coolify, otherwise use local path
-_docker_db = Path("/data/my_database.db")
-DB_PATH = (
-    _docker_db
-    if _docker_db.exists()
-    else Path(__file__).parent.parent / "my_database.db"
-)
+# Monte Carlo work is CPU-bound: run one simulation job at a time, in a thread,
+# so anonymous traffic can't pin every core or stall the event loop.
+_sim_lock = asyncio.Lock()
+CACHE_HEADERS = {"Cache-Control": "public, max-age=3600"}
 
 LEAGUE_HOME_WIN_PCT = 0.5361
-
-
-def get_db_connection():
-    """Get database connection."""
-    conn = sqlite3.connect(str(DB_PATH))
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    return conn
 
 
 async def _check_stats_freshness(datasette):
@@ -431,10 +420,12 @@ async def predict_run_view(request, datasette):
         n_sims = int(params.get("n_simulations", ["1000"])[0])
         decay_preset = params.get("decay", ["medium"])[0]
         lookback = int(params.get("lookback", ["20"])[0])
-    except ValueError as e:
-        return Response.html(f"<p>Invalid parameters: {e!s}</p>", status=400)
-    except Exception as e:  # noqa: BLE001
-        return Response.html(f"<p>Error: {e!s}</p>", status=500)
+    except ValueError:
+        return Response.html("<p>Invalid parameters</p>", status=400)
+    # Same choices as the form; clamp instead of erroring on hand-edited URLs
+    if n_sims not in (100, 1000, 10000, 100000):
+        n_sims = 1000
+    lookback = min(max(lookback, 5), 82)
 
     # Map decay preset to rate
     decay_rates = {"slow": 0.05, "medium": 0.1, "fast": 0.25}
@@ -564,40 +555,9 @@ async def predict_run_view(request, datasette):
         n_simulations=n_sims, decay_rate=decay_rate, lookback_games=lookback
     )
 
-    # Run simulation
-    result = run_simulation(params_obj, config)
-
-    # Save result to cache
-    try:
-        conn = get_db_connection()
-        cursor = conn.cursor()
-        cursor.execute(
-            """
-            INSERT OR REPLACE INTO mc_predictions
-            (game_id, n_simulations, decay_rate, lookback_games, home_win_pct,
-             away_win_pct, ot_pct, so_pct, avg_home_goals, avg_away_goals,
-             score_dist_json, computed_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                game_id,
-                n_sims,
-                decay_rate,
-                lookback,
-                result.home_win_pct,
-                result.away_win_pct,
-                result.ot_pct,
-                result.so_pct,
-                result.avg_home_goals,
-                result.avg_away_goals,
-                json.dumps(result.score_distribution),
-                datetime.now(UTC).isoformat().replace("+00:00", "Z"),
-            ),
-        )
-        conn.commit()
-        conn.close()
-    except Exception as e:  # noqa: BLE001
-        print(f"[MC] Error saving prediction: {e}")
+    # Run simulation (CPU-bound; one at a time, off the event loop)
+    async with _sim_lock:
+        result = await asyncio.to_thread(run_simulation, params_obj, config)
 
     # Build goal differential chart data.
     # Positive diffs = home team wins; negative = away team wins.
@@ -788,17 +748,35 @@ async def predict_run_view(request, datasette):
     return Response.html(html)
 
 
-async def predict_standings_view(request, datasette):
-    """GET /predict/standings - Simulate final division standings for a season."""
-    db = datasette.get_database("my_database")
+# ponytail: in-process cache keyed by (season_id, today); one entry per real
+# season, cleared on container restart (db-push restarts it).
+_standings_cache: dict[int, tuple[str, str]] = {}
 
-    # Parse season_id from query params
-    query_string = request.scope.get("query_string", b"").decode("utf-8")
-    params = urllib.parse.parse_qs(query_string)
-    try:
-        season_id = int(params.get("season_id", ["90"])[0])
-    except ValueError:
-        season_id = 90
+
+async def predict_standings_view(request, datasette):
+    """GET /predict/standings - Simulate final division standings for a season.
+
+    Thousands of simulations per request, so compute at most once per season
+    per day, one at a time, off the event loop.
+    """
+    season_id = request.args.get("season_id", "90")
+    season_id = int(season_id) if season_id.isdigit() and len(season_id) < 6 else 90
+    today = datetime.now(UTC).date().isoformat()
+    cached = _standings_cache.get(season_id)
+    if not cached or cached[0] != today:
+        async with _sim_lock:
+            cached = _standings_cache.get(season_id)
+            if not cached or cached[0] != today:
+                response = await _predict_standings(request, datasette, season_id)
+                if response.status != 200:
+                    return response
+                cached = (today, response.body)
+                _standings_cache[season_id] = cached
+    return Response.html(cached[1], headers=CACHE_HEADERS)
+
+
+async def _predict_standings(request, datasette, season_id):
+    db = datasette.get_database("my_database")
 
     # Fetch all regular seasons for the selector
     seasons_result = await db.execute(
@@ -923,11 +901,15 @@ async def predict_standings_view(request, datasette):
     sim_row: dict[int, np.ndarray] = {tid: _zeros() for tid in current_standings}
     sim_wins: dict[int, np.ndarray] = {tid: _zeros() for tid in current_standings}
 
-    for game in remaining_games:
+    def _simulate_remaining():
+        for game in remaining_games:
+            _simulate_game(game)
+
+    def _simulate_game(game):
         home_id = game["home_team_id"]
         away_id = game["away_team_id"]
         if home_id not in team_stats or away_id not in team_stats:
-            continue
+            return
 
         ht = team_stats[home_id]
         at = team_stats[away_id]
@@ -990,6 +972,8 @@ async def predict_standings_view(request, datasette):
             sim_reg_wins[away_id] += away_reg_win.astype(np.float32)
             sim_row[away_id] += away_row_win.astype(np.float32)
             sim_wins[away_id] += away_any_win.astype(np.float32)
+
+    await asyncio.to_thread(_simulate_remaining)
 
     # Fetch division and conference assignments for this season
     div_result = await db.execute(
