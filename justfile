@@ -66,6 +66,10 @@ PROD_HOST := "root@h-web-p-002"
     echo "Stopping datasette via Coolify API..."
     curl -sf -X POST "$COOLIFY_HOST/api/v1/applications/$COOLIFY_APP_UUID/stop" \
         -H "Authorization: Bearer $COOLIFY_TOKEN"
+    # Prod runs as a user that can't write /data, and a WAL db can't be opened
+    # without creating my_database.db-shm there. retrain.py switches to WAL.
+    echo "Switching database out of WAL mode..."
+    uv run python -c "import sqlite3; c = sqlite3.connect('my_database.db'); print(c.execute('PRAGMA journal_mode = DELETE').fetchone()[0])"
     echo "Copying database..."
     scp my_database.db {{PROD_HOST}}:/data/my_database.db
     echo "Cleaning up WAL/SHM files..."
