@@ -2,108 +2,62 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-## Development Commands
+## What this is
 
-### Using Just (Recommended)
-- `just run` - Start Django development server
-- `just load` - Execute main scraping script (program.py)
-- `just game <game_id>` - Get specific game data via Django management command
-- `just recent` - Show most recent game ID
-- `just django` - Compile Django requirements and install
-- `just datasette` - Compile datasette requirements
-- `just compile-all` - Compile all requirements files (full, django, datasette)
-- `just build` - Build Docker images
-- `just up` - Start Docker services
-- `just down` - Stop Docker services
-- `just logs` - View Docker service logs
-- `just docker-test` - Build, start, and test both endpoints
+A scraper (`program.py`) that loads AHL data from the HockeyTech API
+(lscluster.hockeytech.com) into `my_database.db` (SQLite, ~90 MB), served by
+**Datasette 0.65.5** at ahl-data.ryancheley.com. There is no Django app; ignore
+any old references to `games.db`, `manage.py`, or Django.
 
-### Direct Python Commands
-- `python manage.py runserver` - Start Django dev server
-- `python program.py` - Run scraping script (update my_database.db)
-- `python manage.py get_game --game_id=<id>` - Get specific game data
-- `python manage.py most_recent` - Show most recent game ID
-- `pytest` - Run all tests
-- `pytest tests/test_utils.py` - Run specific test file
-- `ruff format .` - Format code
+Deployed with Coolify (Traefik in front) on h-web-p-002 from the `Dockerfile`.
+The database is pushed separately with `just db-push` (the owner runs that,
+never an agent).
 
-### Dependency Management
-This project uses `pyproject.toml` with uv for dependency management:
-- `pyproject.toml` - Defines all project dependencies and optional dev dependencies
-- uv handles dependency resolution and installation
-- `uv.lock` - Lock file for reproducible installs
+## Layout
 
-## Architecture Overview
+- `program.py`: scraper CLI (click). `init_database()` creates tables, then calls
+  `apply_views_and_indexes()` (`SCHEMA_SQL`: the `team_game_results` view + indexes)
+- `metadata.yaml`: Datasette metadata and canned queries (single source of truth; there is no metadata.json)
+- `plugins/`: Datasette plugins (every `.py` here is loaded)
+  - `hardening.py`: per-connection SQLite size limits, quiet error tracebacks
+  - `team_seasons.py`: `/team`, `/team/<slug>[/<season_id>]`, `/compare?team=&a=&b=`
+  - `playoff_predictor_plugin.py`: `/playoffs`, `/playoffs/data`, `/playoffs/dates`
+  - `predictor.py`: `/predict`, `/predict/run`, `/predict/games`, `/predict/standings` (Monte Carlo, uses `monte_carlo.py`)
+  - `templates/`: Jinja templates extending Datasette's `base.html`
+- `playoff_predictor.py`, `retrain.py`, `hockeydb_scraper.py`: offline jobs that write prediction/franchise tables
+- `smoke_test.py`: abuse/load smoke test (`just smoke` against `just up`)
+- `docs/hardening.md`: audit, Datasette settings, Traefik labels, container limits
 
-### Project Type
-AHL Scraper is a Python web scraping + Django web application that collects game data from the American Hockey League (AHL) website and serves it through a Django admin interface with datasette for data visualization.
+## Commands
 
-### Multi-Database Architecture
-- **my_database.db** - SQLite database for scraped game data (managed directly by scraper)
+- `just lint` (ruff + ty), `just test` (pytest), `uv run ruff format .`
+- `just up` / `just down` / `just logs`: Docker Compose (mounts `./my_database.db`)
+- `just datasette`: serve locally without Docker
+- `just today`, `just season <id>`, `just list-seasons`: scrape
+- `just schema [db=...]`: apply the view + indexes to an existing db (idempotent)
+- `just smoke`: hostile/concurrent requests against a running instance
 
-### Key Applications
-- **games** - Main Django app with models for scraped data (Conference, Division, Team, Arena, Season, DimDate, TeamDatePoint, Game)
-- **core** - Project configuration with multi-database router and settings
+CI (`.github/workflows/ci.yml`) runs ruff, ty, and pytest on Python 3.15.
+The type checker is **ty**.
 
-### Data Flow
-1. `program.py` scrapes AHL website (lscluster.hockeytech.com) directly
-2. Updates `my_database.db` using SQLite (not Django migrations)
-3. Django models provide ORM access to existing tables
-4. Data served via datasette at ahl-data.ryancheley.com
+## Conventions
 
-## Development Workflow
-
-### Scraping Development
-- Tables in `my_database.db` must be created via direct SQLite commands
-- Django models added after table creation (not the other way around)
-- Use `just load` to run scraper and update database
-
-### Testing
-- pytest-based test suite in `tests/` directory
-- Tests use mocked responses for scraping functions
-- Run tests with `pytest` before committing changes
-
-### Code Quality
-- Ruff formatter and linter for code quality
-- prek hooks validate (runs automatically on `git commit`):
-  - Commit messages must start with emoji (`^[\p{Emoji}]:.{0,65}$`)
-  - Code formatting with Ruff
-  - Code linting with Ruff
-
-### Deployment
-- Automated via GitHub Actions (runs daily at 12:13 UTC)
-- Updates my_database.db and commits with timestamp
-- After PR merges, switch back to main and pull changes
-
-## Important Conventions
-
-### Database Schema
-The `my_database.db` schema includes:
-- Games (scores, attendance, teams, dates)
-- Teams, Arenas, Conferences, Divisions
-- DimDate (dimension table with seasons and phases)
-- TeamDatePoint (team performance over time)
-
-### Environment Configuration
-- Uses `django-environ` for environment variables
-- `.env` file contains SECRET_KEY and DEBUG settings
-- WhiteNoise middleware serves static files in production
-
-### Season Pairing Configuration
-- Regular season and playoff season IDs are paired via `AHL_SEASON_PAIRS` environment variable
-- Format: JSON mapping `regular_season_id` → `playoff_season_id`
-
-### Data Access
-- Primary data access via datasette SQL queries
-- Pre-built queries in `metadata.yaml` for common analyses
-- Django admin interface available for browsing data
-- API endpoints provided by datasette
-
-## Testing Specific Games
-To test a specific game:
-1. Get the game ID: `python manage.py most_recent`
-2. Fetch game data: `python manage.py get_game --game_id=<id>`
-3. Verify in datasette or Django admin
-
-## File Structure Notes
-- `program.py` - Main scraper
+- **Team results:** always use the `team_game_results` view (regular-season
+  finals only, one row per team per game; `result` in W/L/OTL/SOL/T, `points`,
+  `gf`, `ga`, `is_home`, `game_number`). Don't re-derive W/L from
+  `gamedata.game_status`. Unplayed games carry a time string as status, and
+  `LIKE 'Final%'` also matches OT/SO losses.
+- **Schema changes** (tables, views, indexes) go in `program.py` (`init_database` /
+  `SCHEMA_SQL`) so they survive a rebuild, plus a command the owner runs. Never
+  edit `my_database.db` directly; test against a copy or the pytest fixture db.
+- **Seasons:** look up IDs in `season` (`career=1, playoff=0` = regular season).
+  90 = 2025-26, 94 = 2026-27. "Current" = latest regular season whose start_date has passed.
+- **Teams:** `team.name` is the current name only. Relocations get a new
+  `team_id`; link them via `franchise_history` (era rows with start/end year).
+  One team_id (390, Utica) appears in two franchises.
+- **Plugin routes** must: query through `datasette.get_database().execute()`
+  (inherits `sql_time_limit_ms` and the thread pool; `execute_fn` does **not**
+  apply the time limit), validate and bound every param, send `Cache-Control`,
+  and keep CPU-heavy work off the event loop (`asyncio.to_thread` + lock) or cached.
+- Commit messages start with an emoji and are ≤65 chars after it (prek hook).
+  Work on a feature branch; never push to main.

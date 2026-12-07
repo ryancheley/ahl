@@ -13,14 +13,17 @@ A Python web scraping application that collects comprehensive game data from the
 
 ## Helpful Links
 
-### Season 90 (2025-26) Analytics
-- [Average Home Attendance by Team](https://ahl-data.ryancheley.com/games?sql=select+home_team%0A%2C+sum%28game_attendance%29+as+total_attendance%0A%2C+round%28avg%28game_attendance%29%2C0%29+as+avg_attendance%0A%2C+count%28%2A%29+as+games_played%0Afrom+games%0Awhere+strftime%28%27%25Y%27%2C+game_date%29+%3D+%272025%27%0Agroup+by+home_team%0Aorder+by+avg_attendance+desc)
+- [Team season record](https://ahl-data.ryancheley.com/team/coachella-valley-firebirds): W-L-OTL-SOL, points %, home/away, last 10, streak for any regular season
+- [Compare seasons](https://ahl-data.ryancheley.com/compare?team=coachella-valley-firebirds): this season vs last at the same number of games played, with a points-by-game chart
+- [Year over Year Performance](https://ahl-data.ryancheley.com/my_database/yoy_performance?team=Coachella+Valley+Firebirds) (canned query)
+- [Team Performance By Game](https://ahl-data.ryancheley.com/my_database/team_performance_by_day?team=Coachella+Valley+Firebirds&season_id=94) (canned query)
+- [Browse all games](https://ahl-data.ryancheley.com/my_database/gamedata)
+- [Playoff bracket](https://ahl-data.ryancheley.com/playoffs)
 
-- [Season 90 Game Statistics](https://ahl-data.ryancheley.com/games?sql=select+sum%28home_team_score%29+as+total_home_goals%0A%2C+sum%28away_team_score%29+as+total_away_goals%0A%2C+round%28avg%28home_team_score%29%2C2%29+as+avg_home_goals%0A%2C+round%28avg%28away_team_score%29%2C2%29+as+avg_away_goals%0A%2C+count%28%2A%29+as+total_games%0A%2C+round%28sum%28home_team_score%29+*+1.0+%2F+count%28%2A%29%2C2%29+as+goals_per_game%0Afrom+games%0Awhere+strftime%28%27%25Y%27%2C+game_date%29+%3D+%272025%27)
-
-- [Browse All Games](https://ahl-data.ryancheley.com/games) — Filter by team, date, season, and more
-
-- [Player Database](https://ahl-data.ryancheley.com/players) — 9,000+ player records with biographical information
+Team results come from the `team_game_results` view: one row per team per
+regular-season final, with `result` (W/L/OTL/SOL), `points`, `gf`/`ga`,
+`is_home`, and `game_number`. Use it instead of re-deriving results from
+`gamedata.game_status`.
 
 ## Playoff Predictions
 
@@ -94,7 +97,7 @@ AHL_SEASON_PAIRS={"77": 80, "81": 84, "86": 88, "90": null}
 ## Getting Started
 
 ### Prerequisites
-- Python 3.14+
+- Python 3.15+
 - Just (recommended for command running)
 - Docker (optional, for containerized deployment)
 
@@ -119,24 +122,20 @@ AHL_SEASON_PAIRS={"77": 80, "81": 84, "86": 88, "90": null}
 ### Common Commands
 
 **Scraping & Data**
-- `just load` — Execute the main scraping script
-- `just game <game_id>` — Get specific game data
-- `just recent` — Show most recent game ID
+- `just today`: load today's games
+- `just season 94`: load a full season (94 = 2026-27)
+- `just schema`: create/refresh the `team_game_results` view and indexes (idempotent; also run by every scraper command)
 
 **Datasette**
-- `just datasette` — Install datasette dependencies and serve data locally
+- `just datasette`: serve locally without Docker
+- `just up` / `just down` / `just logs`: Docker Compose
+- `just smoke`: abuse/load smoke test against a running `just up`
 
-**Testing**
-- `pytest` — Run test suite
+**Quality**
+- `just lint`: ruff + ty
+- `just test`: pytest
 
-**Docker (Deployment)**
-- `just build` — Build Docker images
-- `just up` — Start Docker services
-- `just down` — Stop Docker services
-- `just logs` — View Docker service logs
-- `just docker-test` — Build, start, and test both endpoints
-
-See [CLAUDE.md](CLAUDE.md) for comprehensive development documentation.
+See [docs/hardening.md](docs/hardening.md) for the deployment hardening notes (Traefik, container limits, settings).
 
 ## Architecture
 
