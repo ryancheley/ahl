@@ -6,6 +6,7 @@ and official bias computations.
 
 import asyncio
 import json
+import os
 import sys
 import urllib.parse
 from datetime import UTC, datetime
@@ -37,6 +38,8 @@ LEAGUE_HOME_WIN_PCT = 0.5361
 
 async def _check_stats_freshness(datasette):
     """Check if cached team stats are stale (> 24h). If so, trigger retrain."""
+    if os.environ.get("AHL_PREVIEW"):
+        return  # retrain.py writes /data/my_database.db; previews must not
     try:
         db = datasette.get_database("my_database")
         result = await db.execute(

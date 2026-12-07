@@ -18,7 +18,7 @@ WORKDIR /app
 COPY pyproject.toml uv.lock ./
 COPY program.py monte_carlo.py retrain.py playoff_predictor.py playoff_simulations.py ./
 COPY plugins ./plugins
-COPY metadata.yaml ./
+COPY metadata.yaml serve.sh ./
 
 # Install exactly what uv.lock pins (hash-checked), same as CI tests
 RUN uv export --frozen --no-dev --no-emit-project -o /tmp/requirements.txt && \
@@ -56,8 +56,10 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=20s --retries=3 \
 #   allow_csv_stream/download off  no full-table CSV or 90 MB db downloads
 #   max_csv_mb=5              caps the non-streamed CSV export too
 # plugins/hardening.py also caps SQLite string/blob size (randomblob bombs).
-CMD ["datasette", "serve", "/data/my_database.db", \
-     "--metadata", "/app/metadata.yaml", \
+# serve.sh picks the db (a private copy in Coolify previews) and runs
+# `datasette serve <db>` with these options.
+ENTRYPOINT ["/app/serve.sh"]
+CMD ["--metadata", "/app/metadata.yaml", \
      "--host", "0.0.0.0", \
      "--port", "8001", \
      "--plugins-dir", "/app/plugins", \

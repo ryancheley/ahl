@@ -10,6 +10,7 @@ A scraper (`program.py`) that loads AHL data from the HockeyTech API
 any old references to `games.db`, `manage.py`, or Django.
 
 Deployed with Coolify (Traefik in front) on h-web-p-002 from the `Dockerfile`.
+Pull requests get Coolify preview deployments (`docs/previews.md`); there is no UAT server.
 The database is pushed separately with `just db-push` (the owner runs that,
 never an agent).
 
@@ -26,6 +27,8 @@ never an agent).
   - `templates/`: Jinja templates extending Datasette's `base.html`
 - `playoff_predictor.py`, `retrain.py`, `hockeydb_scraper.py`: offline jobs that write prediction/franchise tables
 - `smoke_test.py`: abuse/load smoke test (`just smoke` against `just up`)
+- `serve.sh`: container entrypoint; with `AHL_PREVIEW` set (Coolify preview
+  deployments) it serves a private db copy with the branch's schema. See `docs/previews.md`
 - `docs/hardening.md`: audit, Datasette settings, Traefik labels, container limits
 
 ## Commands

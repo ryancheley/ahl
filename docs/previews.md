@@ -1,0 +1,52 @@
+# Coolify preview deployments
+
+Each pull request gets its own copy of the site at `https://<pr>.ahl-preview.ryancheley.com`.
+Coolify builds the PR branch, keeps it updated on every push, and deletes the
+preview when the PR is closed or merged. This replaces the old UAT server
+(h-web-t-002, retired).
+
+## How the container behaves in a preview
+
+The database isn't in git. Prod serves the host file `/data/my_database.db`
+through a bind mount, and Coolify doesn't document whether previews share it.
+`serve.sh` handles both cases:
+
+- With **`AHL_PREVIEW`** set (a *preview-only* variable), the preview copies
+  `/data/my_database.db` to `/tmp`, applies the branch's schema
+  (`program.py schema`), and serves the copy. The mounted file is only read.
+- `plugins/predictor.py` skips its startup retrain in previews, because
+  `retrain.py` writes to `/data/my_database.db`.
+- If the db isn't mounted in the preview, the container exits with
+  `AHL_PREVIEW: /data/my_database.db is not mounted`.
+
+Previews show the PR's code and schema against production data as of the last
+`just db-push`.
+
+## One-time setup in Coolify
+
+1. **DNS:** add `*.ahl-preview.ryancheley.com` as an `A` record pointing to h-web-p-002.
+2. **App → Preview Deployments:**
+   - Enable preview deployments.
+   - Preview URL template: `{{pr_id}}.ahl-preview.ryancheley.com`
+   - PR deployment access: **Repository members only**. A PR runs its code on
+     the prod server, so don't allow fork PRs.
+3. **App → Environment Variables → Preview Deployment Environment Variables:**
+   add `AHL_PREVIEW=1`. Do **not** add it to the production variables.
+4. **Trigger.** Automatic deploys and PR comments with the preview link need the
+   app's source to be the **GitHub App**, with "Pull requests: Read and write"
+   and the "Pull request" event. A repository webhook can also trigger
+   previews, but without the comments.
+5. **Already-open PRs** aren't deployed automatically. Use **Load Pull
+   Requests** → Deploy (for example, for #85).
+
+## Caveats
+
+- **Previews run on h-web-p-002 next to prod.** Each one uses about 100 MB RAM
+  and a 90 MB db copy. Coolify doesn't document whether the app's CPU/memory
+  limits apply to previews. Check the preview container with
+  `docker stats <uuid>-pr-<id>`.
+- **Previews don't get prod's Traefik labels**, so they have no rate limiting.
+  Keep them unadvertised, or turn on HTTP Basic Auth for previews in Coolify.
+- **The Coolify token in `.env` only has start/stop scope**, so the API calls
+  in this repo can't read or manage previews. A token with `read` (and `write`
+  to trigger previews) is needed for that.
