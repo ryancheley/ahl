@@ -8,16 +8,20 @@ preview when the PR is closed or merged. This replaces the old UAT server
 ## How the container behaves in a preview
 
 The database isn't in git. Prod serves the host file `/data/my_database.db`
-through a bind mount, and Coolify doesn't document whether previews share it.
-`serve.sh` handles both cases:
+through a bind mount of the host's `/data`. By default Coolify mounts a
+preview's bind paths with a `-pr-<id>` suffix (host `/data-pr-85`, an empty
+directory), so the preview needs that suffix turned off (setup step 3).
 
-- With **`AHL_PREVIEW`** set (a *preview-only* variable), the preview copies
-  `/data/my_database.db` to `/tmp`, applies the branch's schema
-  (`program.py schema`), and serves the copy. The mounted file is only read.
-- `plugins/predictor.py` skips its startup retrain in previews, because
-  `retrain.py` writes to `/data/my_database.db`.
-- If the db isn't mounted in the preview, the container exits with
-  `AHL_PREVIEW: /data/my_database.db is not mounted`.
+`serve.sh` detects a preview from `COOLIFY_BRANCH=pull/<id>/head`, which
+Coolify sets in every preview container (prod gets `main`); `AHL_PREVIEW=1`
+forces preview mode locally. In a preview:
+
+- It copies `/data/my_database.db` to `/tmp`, applies the branch's schema
+  (`program.py schema`), and serves the copy. The shared file is only read.
+- It exports `AHL_PREVIEW`, so `plugins/predictor.py` skips its startup
+  retrain (`retrain.py` writes to `/data/my_database.db`).
+- If the db isn't there, the container exits with
+  `preview: /data/my_database.db missing. Turn off 'preview suffix'...`.
 
 Previews show the PR's code and schema against production data as of the last
 `just db-push`.
@@ -33,9 +37,12 @@ Previews show the PR's code and schema against production data as of the last
      provider can't set the template, so the default keeps it out of the UI.
    - PR deployment access: **Repository members only**. A PR runs its code on
      the prod server, so don't allow fork PRs.
-3. **App → Environment Variables → Preview Deployment Environment Variables:**
-   add `AHL_PREVIEW=1`. Do **not** add it to the production variables.
-4. **Trigger.** Automatic deploys and PR comments with the preview link need the
+3. **App → Persistent Storage → the `/data` bind mount:** turn off the
+   preview suffix (`is_preview_suffix_enabled`), so previews mount the same
+   host `/data`. This stays in the UI: the OpenTofu provider can't manage
+   host-path storages. Never add `AHL_PREVIEW` to the production variables.
+4. **Trigger.** The app's source is currently the public repo, so previews are
+   deployed by hand. Automatic deploys and PR comments with the preview link need the
    app's source to be the **GitHub App**, with "Pull requests: Read and write"
    and the "Pull request" event. A repository webhook can also trigger
    previews, but without the comments.
