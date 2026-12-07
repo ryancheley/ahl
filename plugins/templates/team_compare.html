@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+
+{% block title %}{% if team and not error %}{{ team.name }}: {{ label_a }} vs {{ label_b }}{% else %}Compare Seasons{% endif %}{% endblock %}
+
+{% block content %}
+<div class="team-container">
+    <h1>🏒 {% if team and not error %}{{ team.name }}: {{ label_a }} vs {{ label_b }}{% else %}Compare Seasons{% endif %}</h1>
+
+    <form method="GET" action="/compare" class="team-form">
+        <label for="team">Team:</label>
+        <select id="team" name="team">
+            {% for t in teams %}{% if t.active or (team and t.team_id == team.team_id) %}
+            <option value="{{ t.slug }}" {% if team and t.team_id == team.team_id %}selected{% endif %}>{{ t.name }}</option>
+            {% endif %}{% endfor %}
+        </select>
+        <label for="a">Season:</label>
+        <select id="a" name="a">
+            {% for s in seasons %}
+            <option value="{{ s.season_id }}" {% if season_a and s.season_id == season_a.season_id %}selected{% endif %}>{{ s.name }}</option>
+            {% endfor %}
+        </select>
+        <label for="b">vs</label>
+        <select id="b" name="b">
+            {% for s in seasons %}
+            <option value="{{ s.season_id }}" {% if season_b and s.season_id == season_b.season_id %}selected{% elif not season_b and loop.index == 2 %}selected{% endif %}>{{ s.name }}</option>
+            {% endfor %}
+        </select>
+        <button type="submit">Compare</button>
+    </form>
+
+    {% if error %}
+    <div class="error-box">{{ error }}</div>
+    {% elif team %}
+    <div class="sim-meta">
+        {% if not gp_a and not gp_b %}
+        No games to compare yet.
+        {% elif not gp_a %}
+        No {{ label_a }} games yet for {{ team.name }}; showing {{ label_b }} in full ({{ gp_b }} GP).
+        {% elif not gp_b %}
+        No {{ label_b }} games found for {{ team.name }} (new team, or a relocation not yet in franchise_history); showing {{ label_a }} only ({{ gp_a }} GP).
+        {% else %}
+        Both seasons after <strong>{{ n }}</strong> game{{ "s" if n != 1 }} played
+        ({{ label_a }}: {{ gp_a }} GP, {{ label_b }}: {{ gp_b }} GP).
+        {% endif %}
+        {% if team_b_name != team.name %}<br>{{ label_b }} shown as <strong>{{ team_b_name }}</strong> (same franchise).{% endif %}
+        &mdash; <a href="/team/{{ team.slug }}/{{ season_a.season_id }}">{{ label_a }} record</a>
+    </div>
+
+    <div class="table-wrap">
+    <table class="standings-table">
+        <thead><tr><th>Season</th><th>GP</th><th>W</th><th>L</th><th>OTL</th><th>SOL</th><th>PTS</th><th>PTS%</th><th>GF</th><th>GA</th><th>DIFF</th></tr></thead>
+        <tbody>
+        {% for label, s in [(label_a, sum_a), (label_b, sum_b)] %}
+        <tr>
+            <td><strong>{{ label }}</strong></td><td>{{ s.gp }}</td><td>{{ s.w }}</td><td>{{ s.l }}</td><td>{{ s.otl }}</td><td>{{ s.sol }}</td>
+            <td><strong>{{ s.pts }}</strong></td><td>{{ "%.3f"|format(s.pts_pct) }}</td><td>{{ s.gf }}</td><td>{{ s.ga }}</td><td>{{ "%+d"|format(s.diff) }}</td>
+        </tr>
+        {% endfor %}
+        <tr>
+            <td><strong>Change</strong></td>
+            {% for k in ["gp", "w", "l", "otl", "sol", "pts", "pts_pct", "gf", "ga", "diff"] %}
+            {% set d = deltas[k] %}
+            {% set good = (d > 0 and k not in ["l", "otl", "sol", "ga"]) or (d < 0 and k in ["l", "otl", "sol", "ga"]) %}
+            <td class="{% if k != 'gp' and d != 0 %}{{ 'delta-pos' if good else 'delta-neg' }}{% endif %}">
+                {% if k == "pts_pct" %}{{ "%+.3f"|format(d) }}{% else %}{{ "%+d"|format(d) }}{% endif %}
+            </td>
+            {% endfor %}
+        </tr>
+        </tbody>
+    </table>
+    <table class="standings-table">
+        <thead><tr><th>Season</th><th>Home</th><th>Away</th><th>Last 10</th><th>Streak</th></tr></thead>
+        <tbody>
+        {% for label, s in [(label_a, sum_a), (label_b, sum_b)] %}
+        <tr><td><strong>{{ label }}</strong></td><td>{{ s.home }}</td><td>{{ s.away }}</td><td>{{ s.last10 }}</td><td>{{ s.streak }}</td></tr>
+        {% endfor %}
+        </tbody>
+    </table>
+    </div>
+    <p><small>Records are W-L-OTL-SOL. Last 10 and streak are as of game {{ n }} in each season.</small></p>
+
+    <h3>Cumulative points by game</h3>
+    <div class="chart-box">
+        <div class="legend">
+            <span><span class="swatch" style="border-color: var(--series-1)"></span>{{ label_a }}</span>
+            <span><span class="swatch" style="border-color: var(--series-2); border-top-style: dashed"></span>{{ label_b }}{% if team_b_name != team.name %} ({{ team_b_name }}){% endif %}</span>
+        </div>
+        {{ chart|safe }}
+    </div>
+
+    <details>
+        <summary>Points by game (table)</summary>
+        <div class="table-wrap">
+        <table class="standings-table">
+            <thead><tr><th>Game</th><th>{{ label_a }}</th><th>{{ label_b }}</th></tr></thead>
+            <tbody>
+            {% for i in range([points_a|length, points_b|length]|max) %}
+            <tr><td>{{ i + 1 }}</td><td>{{ points_a[i] if i < points_a|length else "" }}</td><td>{{ points_b[i] if i < points_b|length else "" }}</td></tr>
+            {% endfor %}
+            </tbody>
+        </table>
+        </div>
+    </details>
+    {% endif %}
+</div>
+{% include "team_styles.html" %}
+{% endblock %}

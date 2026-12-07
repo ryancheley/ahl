@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+
+{% block title %}{% if team %}{{ team.name }} {{ season.name }}{% else %}Team Seasons{% endif %}{% endblock %}
+
+{% block content %}
+<div class="team-container">
+    <h1>{% if team %}🏒 {{ team.name }} &mdash; {{ season.name }}{% else %}🏒 Team Season Records{% endif %}</h1>
+
+    <form method="GET" action="/team" class="team-form">
+        <label for="team">Team:</label>
+        <select id="team" name="team">
+            {% for t in teams %}{% if t.active or (team and t.team_id == team.team_id) %}
+            <option value="{{ t.slug }}" {% if team and t.team_id == team.team_id %}selected{% endif %}>{{ t.name }}</option>
+            {% endif %}{% endfor %}
+        </select>
+        <label for="season">Season:</label>
+        <select id="season" name="season">
+            {% for s in seasons %}
+            <option value="{{ s.season_id }}" {% if season and s.season_id == season.season_id %}selected{% endif %}>{{ s.name }}</option>
+            {% endfor %}
+        </select>
+        <button type="submit">View</button>
+    </form>
+
+    {% if error %}
+    <div class="error-box">{{ error }}</div>
+    {% elif team %}
+    <div class="sim-meta">
+        <a href="/compare?team={{ team.slug }}">Compare with last season &rarr;</a>
+    </div>
+
+    {% if not summary.gp %}
+    <div class="error-box">No games played yet for {{ team.name }} in {{ season.name }}.</div>
+    {% else %}
+    <div class="table-wrap">
+    <table class="standings-table">
+        <thead><tr><th>GP</th><th>W</th><th>L</th><th>OTL</th><th>SOL</th><th>PTS</th><th>PTS%</th><th>GF</th><th>GA</th><th>DIFF</th></tr></thead>
+        <tbody><tr>
+            <td>{{ summary.gp }}</td><td>{{ summary.w }}</td><td>{{ summary.l }}</td><td>{{ summary.otl }}</td><td>{{ summary.sol }}</td>
+            <td><strong>{{ summary.pts }}</strong></td><td>{{ "%.3f"|format(summary.pts_pct) }}</td>
+            <td>{{ summary.gf }}</td><td>{{ summary.ga }}</td><td>{{ "%+d"|format(summary.diff) }}</td>
+        </tr></tbody>
+    </table>
+    <table class="standings-table">
+        <thead><tr><th>Home</th><th>Away</th><th>Last 10</th><th>Streak</th></tr></thead>
+        <tbody><tr>
+            <td>{{ summary.home }}</td><td>{{ summary.away }}</td><td>{{ summary.last10 }}</td><td>{{ summary.streak }}</td>
+        </tr></tbody>
+    </table>
+    </div>
+    <p><small>Records are W-L-OTL-SOL, the format used in official AHL standings.</small></p>
+
+    <details>
+        <summary>Game log ({{ games|length }} games)</summary>
+        <div class="table-wrap">
+        <table class="standings-table">
+            <thead><tr><th>#</th><th>Date</th><th>Opponent</th><th>Score</th><th>Result</th><th>PTS</th></tr></thead>
+            <tbody>
+            {% for g in games %}
+            <tr>
+                <td>{{ g.game_number }}</td><td>{{ g.game_date }}</td>
+                <td>{% if g.is_home %}vs{% else %}@{% endif %} {{ g.opponent }}</td>
+                <td>{{ g.gf }}&ndash;{{ g.ga }}</td>
+                <td class="result-{{ g.result }}">{{ g.result }}</td><td>{{ g.points }}</td>
+            </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+        </div>
+    </details>
+    {% endif %}
+    {% endif %}
+</div>
+{% include "team_styles.html" %}
+{% endblock %}

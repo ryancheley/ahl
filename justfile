@@ -7,6 +7,14 @@
 @test:
     uv run pytest
 
+# Create/refresh the team_game_results view and indexes (idempotent)
+@schema db="my_database.db":
+    uv run program.py schema --db {{db}}
+
+# Abuse/load smoke test against a running `just up`
+@smoke *ARGS:
+    uv run smoke_test.py {{ ARGS }}
+
 # Scraper CLI Commands
 
 @today:

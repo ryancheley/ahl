@@ -512,7 +512,63 @@ def init_database() -> sqlite3.Connection:
         cursor.execute(table_sql)
 
     conn.commit()
+    apply_views_and_indexes(conn)
     return conn
+
+
+# Single source of truth for a team's result in a game. Regular season
+# (career=1, playoff=0) finals only, one row per team per game.
+# W = more goals; SOL = 'Final SO' loss; OTL = any 'Final ...OT' loss
+# (OT, 2OT, ...); L = 'Final' loss. A tie (equal score; one 2020-21 game)
+# is T for 1 point. game_number counts played games only, so "same point in
+# the season" means same game_number.
+SCHEMA_SQL = """
+CREATE INDEX IF NOT EXISTS idx_gamedata_season ON gamedata(season_id);
+CREATE INDEX IF NOT EXISTS idx_gamedata_home_season ON gamedata(home_team_id, season_id);
+CREATE INDEX IF NOT EXISTS idx_gamedata_away_season ON gamedata(away_team_id, season_id);
+CREATE INDEX IF NOT EXISTS idx_gamedata_date ON gamedata(game_date);
+CREATE INDEX IF NOT EXISTS idx_gamegoals_game ON gamegoals(game_id);
+CREATE INDEX IF NOT EXISTS idx_gamepenalties_game ON gamepenalties(game_id);
+CREATE INDEX IF NOT EXISTS idx_gamegoalies_game ON gamegoalies(game_id);
+DROP VIEW IF EXISTS team_game_results;
+CREATE VIEW team_game_results AS
+WITH sides AS (
+    SELECT g.game_id, g.season_id, g.game_date, g.game_status,
+           g.home_team_id AS team_id, g.away_team_id AS opponent_id, 1 AS is_home,
+           g.home_team_score AS gf, g.away_team_score AS ga
+    FROM gamedata g JOIN season s ON s.season_id = g.season_id
+    WHERE s.career = 1 AND s.playoff = 0 AND g.game_status LIKE 'Final%'
+    UNION ALL
+    SELECT g.game_id, g.season_id, g.game_date, g.game_status,
+           g.away_team_id, g.home_team_id, 0,
+           g.away_team_score, g.home_team_score
+    FROM gamedata g JOIN season s ON s.season_id = g.season_id
+    WHERE s.career = 1 AND s.playoff = 0 AND g.game_status LIKE 'Final%'
+), results AS (
+    SELECT *,
+        CASE
+            WHEN gf > ga THEN 'W'
+            WHEN gf = ga THEN 'T'
+            WHEN game_status = 'Final SO' THEN 'SOL'
+            WHEN game_status LIKE 'Final%OT' THEN 'OTL'
+            ELSE 'L'
+        END AS result
+    FROM sides
+)
+SELECT season_id, team_id, game_id, game_date, opponent_id, is_home, gf, ga,
+       game_status, result,
+       CASE result WHEN 'W' THEN 2 WHEN 'L' THEN 0 ELSE 1 END AS points,
+       ROW_NUMBER() OVER (
+           PARTITION BY season_id, team_id ORDER BY game_date, game_id
+       ) AS game_number
+FROM results;
+"""
+
+
+def apply_views_and_indexes(conn: sqlite3.Connection) -> None:
+    """Idempotently create the team_game_results view and supporting indexes."""
+    conn.executescript(SCHEMA_SQL)
+    conn.commit()
 
 
 def _migrate_gamepenalties_schema(conn: sqlite3.Connection):
@@ -2600,6 +2656,18 @@ def init():
     )
     console.print(
         "[dim]Tables will be created automatically on first data insert[/dim]"
+    )
+
+
+@cli.command()
+@click.option("--db", default="my_database.db", help="Database file to update")
+def schema(db: str):
+    """Create/refresh the team_game_results view and gamedata indexes (idempotent)."""
+    conn = sqlite3.connect(db)
+    apply_views_and_indexes(conn)
+    conn.close()
+    console.print(
+        f"[green]✓ team_game_results view and indexes applied to {db}[/green]"
     )
 
 
