@@ -38,10 +38,10 @@ Previews show the PR's code and schema against production data as of the last
      provider can't set the template, so the default keeps it out of the UI.
    - PR deployment access: **Repository members only**. A PR runs its code on
      the prod server, so don't allow fork PRs.
-3. **App → Persistent Storage → the `/data/ahl` bind mount:** turn off the
-   preview suffix (`is_preview_suffix_enabled`), so previews mount the same
-   host `/data/ahl`. This stays in the UI: the OpenTofu provider can't manage
-   host-path storages. Never add `AHL_PREVIEW` to the production variables.
+3. **App → Persistent Storage → Directories → `/data/ahl` → `/data`:** set PR
+   suffix to "Share volume" (`is_preview_suffix_enabled = false`), so previews
+   mount the same host folder. This stays in the UI: the OpenTofu provider can't
+   manage host-path storages. Never add `AHL_PREVIEW` to the production variables.
 4. **Trigger.** The app's source is currently the public repo, so previews are
    deployed by hand. Automatic deploys and PR comments with the preview link need the
    app's source to be the **GitHub App**, with "Pull requests: Read and write"
