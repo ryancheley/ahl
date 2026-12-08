@@ -7,7 +7,7 @@ and the host stays fine.
 Layers, outermost first:
 
 1. **Cloudflare (optional)**: caches pages (they send `Cache-Control: public, max-age=3600`).
-2. **Traefik**: per-IP rate limit, per-IP and global in-flight caps, stricter limit for ad-hoc SQL.
+2. **Traefik**: per-IP rate limit, per-IP and global in-flight caps, stricter limit for ad-hoc SQL. Previews get the same limits from `plugins/hardening.py` instead (`docs/previews.md`).
 3. **Container limits**: a runaway can use at most 1.5 CPUs and 768 MB.
 4. **Datasette settings**: 2 SQL threads, 500 ms per query, 1000 rows max.
 5. **Plugins**: SQLite size caps, Monte Carlo work cached and off the event loop, bounded params.
