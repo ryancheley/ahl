@@ -53,11 +53,15 @@ Previews show the PR's code and schema against production data as of the last
 ## Caveats
 
 - **Previews run on h-web-p-002 next to prod.** Each one uses about 100 MB RAM
-  and a 90 MB db copy. Coolify doesn't document whether the app's CPU/memory
-  limits apply to previews. Check the preview container with
-  `docker stats <uuid>-pr-<id>`.
-- **Previews don't get prod's Traefik labels**, so they have no rate limiting.
-  Keep them unadvertised, or turn on HTTP Basic Auth for previews in Coolify.
+  and a 90 MB db copy. Previews get the app's CPU/memory limits (Coolify
+  builds their compose from the same settings). Check the preview container
+  with `docker stats <uuid>-pr-<id>`.
+- **Rate limits come from the app, not Traefik.** Coolify strips `traefik.*`
+  custom labels from previews, so `plugins/hardening.py` enforces prod's numbers
+  itself when `AHL_PREVIEW` is set: 10 req/s (burst 40) and 1 req/s (burst 5)
+  for `?sql=`/`?_where=` per client IP, at most 4 open requests per IP and 24 in
+  all. Client IP is the last `X-Forwarded-For` hop (Traefik's); requests without
+  that header (Coolify's health check) are never limited. Prod is unaffected.
 - **The Coolify token in `.env` only has start/stop scope**, so the API calls
   in this repo can't read or manage previews. A token with `read` (and `write`
   to trigger previews) is needed for that.

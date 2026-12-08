@@ -26,7 +26,8 @@ before changing a local db you intend to push.
   `apply_views_and_indexes()` (`SCHEMA_SQL`: the `team_game_results` view + indexes)
 - `metadata.yaml`: Datasette metadata and canned queries (single source of truth; there is no metadata.json)
 - `plugins/`: Datasette plugins (every `.py` here is loaded)
-  - `hardening.py`: per-connection SQLite size limits, quiet error tracebacks
+  - `hardening.py`: per-connection SQLite size limits, quiet error tracebacks,
+    rate limits in previews only (prod's are Traefik labels in the infra repo)
   - `team_seasons.py`: `/team`, `/team/<slug>[/<season_id>]`, `/compare?team=&a=&b=`
   - `playoff_predictor_plugin.py`: `/playoffs`, `/playoffs/data`, `/playoffs/dates`
   - `predictor.py`: `/predict`, `/predict/run`, `/predict/games`, `/predict/standings` (Monte Carlo, uses `monte_carlo.py`)
