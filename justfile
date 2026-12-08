@@ -63,6 +63,21 @@ PROD_HOST := "root@h-web-p-002"
     #!/usr/bin/env bash
     set -euo pipefail
     source .env
+    # Prod is the live copy ("Load today" scrapes into it), so refuse to replace
+    # it with a db that has fewer final games. FORCE=1 skips this (prod down,
+    # or a deliberate rollback).
+    if [ -z "${FORCE:-}" ]; then
+        finals="select count(*) from gamedata where game_status like 'Final%'"
+        prod=$(curl -sfG "https://ahl.ryancheley.com/my_database.json" --data-urlencode "sql=$finals" \
+            -d _shape=arrayfirst -d _ttl=0 | tr -d '[] ') \
+            || { echo "Can't read prod's game count; FORCE=1 just db-push to push anyway." >&2; exit 1; }
+        local=$(uv run python -c "import sqlite3; print(sqlite3.connect('my_database.db').execute(\"$finals\").fetchone()[0])")
+        if [ "$local" -lt "$prod" ]; then
+            echo "Local db has $local final games, prod has $prod. Run just db-pull first, or FORCE=1 to overwrite." >&2
+            exit 1
+        fi
+        echo "Local db has $local final games (prod: $prod)."
+    fi
     echo "Stopping datasette via Coolify API..."
     curl -sf -X POST "$COOLIFY_HOST/api/v1/applications/$COOLIFY_APP_UUID/stop" \
         -H "Authorization: Bearer $COOLIFY_TOKEN"
