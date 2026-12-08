@@ -13,6 +13,11 @@ Deployed with Coolify (Traefik in front) on h-web-p-002 from the `Dockerfile`.
 Pull requests get Coolify preview deployments (`docs/previews.md`); there is no UAT server.
 The database is pushed separately with `just db-push` (the owner runs that,
 never an agent).
+On the host the db lives in `/data/ahl/` (owned by the container's `appuser`,
+uid 1000), mounted at `/data` in the container. The host's `/data` itself is
+Coolify's data dir: never mount it or change its ownership. Prod is the only
+current copy (Coolify's "Load today" task scrapes into it); `just db-pull`
+before changing a local db you intend to push.
 
 ## Layout
 

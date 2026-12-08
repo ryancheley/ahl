@@ -66,14 +66,15 @@ PROD_HOST := "root@h-web-p-002"
     echo "Stopping datasette via Coolify API..."
     curl -sf -X POST "$COOLIFY_HOST/api/v1/applications/$COOLIFY_APP_UUID/stop" \
         -H "Authorization: Bearer $COOLIFY_TOKEN"
-    # Prod runs as a user that can't write /data, and a WAL db can't be opened
-    # without creating my_database.db-shm there. retrain.py switches to WAL.
+    # Host /data/ahl is mounted at /data and owned by the container's appuser
+    # (uid 1000). DELETE mode keeps reads working even if that ownership is
+    # lost: a WAL db can't be opened without creating -shm. retrain.py sets WAL.
     echo "Switching database out of WAL mode..."
     uv run python -c "import sqlite3; c = sqlite3.connect('my_database.db'); print(c.execute('PRAGMA journal_mode = DELETE').fetchone()[0])"
     echo "Copying database..."
-    scp my_database.db {{PROD_HOST}}:/data/my_database.db
-    echo "Cleaning up WAL/SHM files..."
-    ssh {{PROD_HOST}} 'rm -f /data/my_database.db-wal /data/my_database.db-shm'
+    scp my_database.db {{PROD_HOST}}:/data/ahl/my_database.db
+    echo "Cleaning up WAL/SHM files and fixing ownership..."
+    ssh {{PROD_HOST}} 'rm -f /data/ahl/my_database.db-wal /data/ahl/my_database.db-shm && chown 1000:1000 /data/ahl/my_database.db'
     echo "Starting datasette via Coolify API..."
     curl -sf -X POST "$COOLIFY_HOST/api/v1/applications/$COOLIFY_APP_UUID/start" \
         -H "Authorization: Bearer $COOLIFY_TOKEN"
@@ -85,9 +86,9 @@ PROD_HOST := "root@h-web-p-002"
     echo "Backing up current database..."
     cp my_database.db my_database.db.orig 2>/dev/null || true
     echo "Pulling production database (including WAL/SHM files)..."
-    scp root@h-web-p-002:/data/my_database.db my_database.db
-    scp root@h-web-p-002:/data/my_database.db-wal my_database.db-wal 2>/dev/null || true
-    scp root@h-web-p-002:/data/my_database.db-shm my_database.db-shm 2>/dev/null || true
+    scp {{PROD_HOST}}:/data/ahl/my_database.db my_database.db
+    scp {{PROD_HOST}}:/data/ahl/my_database.db-wal my_database.db-wal 2>/dev/null || true
+    scp {{PROD_HOST}}:/data/ahl/my_database.db-shm my_database.db-shm 2>/dev/null || true
     echo "Done. Database pulled with all WAL/SHM data included."
 
 # Local Datasette (without Docker)
