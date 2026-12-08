@@ -7,10 +7,11 @@ preview when the PR is closed or merged. This replaces the old UAT server
 
 ## How the container behaves in a preview
 
-The database isn't in git. Prod serves the host file `/data/my_database.db`
-through a bind mount of the host's `/data`. By default Coolify mounts a
-preview's bind paths with a `-pr-<id>` suffix (host `/data-pr-85`, an empty
-directory), so the preview needs that suffix turned off (setup step 3).
+The database isn't in git. Prod serves the host file `/data/ahl/my_database.db`
+through a bind mount of the host's `/data/ahl` at `/data` in the container. By
+default Coolify mounts a preview's bind paths with a `-pr-<id>` suffix (host
+`/data/ahl-pr-85`, an empty directory), so the preview needs that suffix turned
+off (setup step 3).
 
 `serve.sh` detects a preview from `COOLIFY_BRANCH=pull/<id>/head`, which
 Coolify sets in every preview container (prod gets `main`); `AHL_PREVIEW=1`
@@ -37,10 +38,10 @@ Previews show the PR's code and schema against production data as of the last
      provider can't set the template, so the default keeps it out of the UI.
    - PR deployment access: **Repository members only**. A PR runs its code on
      the prod server, so don't allow fork PRs.
-3. **App → Persistent Storage → the `/data` bind mount:** turn off the
-   preview suffix (`is_preview_suffix_enabled`), so previews mount the same
-   host `/data`. This stays in the UI: the OpenTofu provider can't manage
-   host-path storages. Never add `AHL_PREVIEW` to the production variables.
+3. **App → Persistent Storage → Directories → `/data/ahl` → `/data`:** set PR
+   suffix to "Share volume" (`is_preview_suffix_enabled = false`), so previews
+   mount the same host folder. This stays in the UI: the OpenTofu provider can't
+   manage host-path storages. Never add `AHL_PREVIEW` to the production variables.
 4. **Trigger.** The app's source is currently the public repo, so previews are
    deployed by hand. Automatic deploys and PR comments with the preview link need the
    app's source to be the **GitHub App**, with "Pull requests: Read and write"
