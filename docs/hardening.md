@@ -21,7 +21,7 @@ Run `just up` then `just smoke` to check layers 3–5 locally.
 | 1 | Critical | `/predict/standings` ran ~1000 Monte Carlo sims **per remaining game** (hundreds mid-season), synchronously on the event loop, on every anonymous GET. One client could freeze the site. | Fixed: computed once per season per day, under a lock, in a thread |
 | 2 | High | Ad-hoc SQL can allocate 1 GB in one opcode (`randomblob(1e9)`, `zeroblob`). `sql_time_limit_ms` doesn't stop it (measured 1.4 s / 1 GB). With no container memory limit, that risks the host. | Fixed: `plugins/hardening.py` caps strings/blobs at 100 KB (largest real cell is 5.5 KB) |
 | 3 | High | No container CPU/memory limits | Set them in Coolify (below) |
-| 4 | High | No rate limiting or concurrency caps at the proxy | Add the Traefik labels (below) |
+| 4 | High | No rate limiting or concurrency caps at the proxy | Fixed: Traefik labels in the infra repo (below) |
 | 5 | Med-High | Ad-hoc SQL (cross joins, recursive CTEs, huge sorts) ran for the full 1 s default on both SQL threads | `sql_time_limit_ms=500` (legit queries take <60 ms), stricter Traefik limit for `?sql=`/`?_where=` |
 | 6 | Medium | `/predict/run`: `n_simulations` up to 100k ran synchronously on the event loop; every anonymous GET **wrote** to `mc_predictions`, which nothing reads; reflected XSS in the error message (`Invalid parameters: <input>`) | Fixed: param whitelist/clamp, thread + lock, write removed, no input echo |
 | 7 | Medium | Playoff plugin opened its own `sqlite3` connections in async handlers (blocking the event loop, no time limit), took `?date=` unvalidated, returned raw exception text, and ran N+1 team-name queries | Fixed: `db.execute()` (time-limited, thread pool), ISO-date validation, one name query |
@@ -70,12 +70,27 @@ Verified against `datasette --help-settings` and `docs/settings.rst` for 0.65.5 
 | `allow_csv_stream`, `allow_download`, `allow_facet`, `suggest_facets` | off | already set |
 | `max_csv_mb` | 5 | caps the non-streamed CSV export too |
 
-## Traefik labels for Coolify
+## Traefik labels (infra repo)
 
-In Coolify → the datasette app → **Container Labels**, add the middlewares, then
-**append** them to the `middlewares=` label Coolify already generated for the
-HTTPS router (it looks like `traefik.http.routers.https-0-<uuid>.middlewares=gzip`).
-Replace `<uuid>` with the one in your existing labels.
+The labels live in **ryancheley/infra**, `coolify/applications.tf`, as
+`custom_labels` on `coolify_application.ahl_data`. Change them there and
+`just apply coolify`, not in Coolify's UI: the next apply would overwrite a UI
+edit. They take effect on the app's next deploy.
+
+`custom_labels` is the container's **whole** label set: Coolify's generated
+Traefik and Caddy labels plus the ones below. Once it is set, Coolify stops
+regenerating labels, so a domain or port change has to be made in that file too.
+
+The HTTPS router's chain is:
+
+```
+ahl-allow,ahl-inflight-all,ahl-inflight-ip,ahl-ratelimit,gzip
+```
+
+- **`ahl-allow`** is an IP allowlist (`ipallowlist.sourcerange`): only the listed
+  addresses reach the site. It runs first, so a blocked IP never takes an
+  in-flight slot. Add or remove addresses in the infra file.
+- The other three are the limits:
 
 ```
 traefik.http.middlewares.ahl-ratelimit.ratelimit.average=10
@@ -84,7 +99,6 @@ traefik.http.middlewares.ahl-ratelimit.ratelimit.burst=40
 traefik.http.middlewares.ahl-inflight-ip.inflightreq.amount=4
 traefik.http.middlewares.ahl-inflight-all.inflightreq.amount=24
 traefik.http.middlewares.ahl-inflight-all.inflightreq.sourcecriterion.requesthost=true
-traefik.http.routers.https-0-<uuid>.middlewares=gzip,ahl-inflight-all,ahl-inflight-ip,ahl-ratelimit
 ```
 
 - **`ratelimit` 10/s, burst 40, per client IP.** A page view is the HTML plus a few
@@ -96,8 +110,15 @@ traefik.http.routers.https-0-<uuid>.middlewares=gzip,ahl-inflight-all,ahl-inflig
   concurrent requests, Traefik returns 429 immediately instead of queueing behind
   the 2 SQL threads. Overload becomes fast refusals, not slow timeouts.
 
-Optional, and worth it while ad-hoc SQL stays on (Traefik **v3** matcher syntax): a
-higher-priority router that gives `?sql=` / `?_where=` requests a much lower limit.
+Measured with `just smoke --base https://ahl.ryancheley.com` (2026-12-07): 40
+concurrent requests from one IP went from 35×200 / 5×400 (slowest 2.1 s, worst
+health probe 1.19 s) to 8×200 / 1×400 / 31×429 (slowest 0.8 s, health 0.06 s).
+
+**Stricter limit for ad-hoc SQL: not applied** while the allowlist is on (only
+listed IPs can reach the SQL). Add it to the infra labels if the site is opened
+up (Traefik **v3** matcher syntax): a higher-priority router that gives `?sql=` /
+`?_where=` requests a much lower limit. It is a separate router, so it needs
+`ahl-allow` too while the allowlist exists, or SQL requests would bypass it.
 
 ```
 traefik.http.middlewares.ahl-ratelimit-sql.ratelimit.average=1
@@ -108,12 +129,12 @@ traefik.http.routers.ahl-sql.priority=1000
 traefik.http.routers.ahl-sql.entrypoints=https
 traefik.http.routers.ahl-sql.tls=true
 traefik.http.routers.ahl-sql.tls.certresolver=letsencrypt
-traefik.http.routers.ahl-sql.service=https-0-<uuid>
-traefik.http.routers.ahl-sql.middlewares=gzip,ahl-inflight-all,ahl-inflight-ip,ahl-ratelimit-sql
+traefik.http.routers.ahl-sql.service=https-0-mssws0kogo8og4go044ogswo
+traefik.http.routers.ahl-sql.middlewares=ahl-allow,ahl-inflight-all,ahl-inflight-ip,ahl-ratelimit-sql,gzip
 ```
 
-Copy `entrypoints`, `certresolver`, and the service name from Coolify's generated
-labels; they differ between installs.
+The entrypoint, cert resolver and service name match the existing HTTPS router
+in the infra file.
 
 ### Cloudflare
 
