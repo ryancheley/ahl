@@ -84,13 +84,11 @@ regenerating labels, so a domain or port change has to be made in that file too.
 The HTTPS router's chain is:
 
 ```
-ahl-allow,ahl-inflight-all,ahl-inflight-ip,ahl-ratelimit,gzip
+ahl-inflight-all,ahl-inflight-ip,ahl-ratelimit,gzip
 ```
 
-- **`ahl-allow`** is an IP allowlist (`ipallowlist.sourcerange`): only the listed
-  addresses reach the site. It runs first, so a blocked IP never takes an
-  in-flight slot. Add or remove addresses in the infra file.
-- The other three are the limits:
+The site is public (an IP allowlist, `ahl-allow`, was removed in
+ryancheley/infra#73 once these limits were in place). The limits:
 
 ```
 traefik.http.middlewares.ahl-ratelimit.ratelimit.average=10
@@ -113,12 +111,14 @@ traefik.http.middlewares.ahl-inflight-all.inflightreq.sourcecriterion.requesthos
 Measured with `just smoke --base https://ahl.ryancheley.com` (2026-12-07): 40
 concurrent requests from one IP went from 35×200 / 5×400 (slowest 2.1 s, worst
 health probe 1.19 s) to 8×200 / 1×400 / 31×429 (slowest 0.8 s, health 0.06 s).
+After opening the site and adding the SQL router: 12 back-to-back `?sql=`
+requests gave 7×200 then 429s, while `/-/versions.json` stayed 12×200.
 
-**Stricter limit for ad-hoc SQL: not applied** while the allowlist is on (only
-listed IPs can reach the SQL). Add it to the infra labels if the site is opened
-up (Traefik **v3** matcher syntax): a higher-priority router that gives `?sql=` /
-`?_where=` requests a much lower limit. It is a separate router, so it needs
-`ahl-allow` too while the allowlist exists, or SQL requests would bypass it.
+**Stricter limit for ad-hoc SQL (applied).** A higher-priority router gives
+`?sql=` / `?_where=` requests 1 req/s per IP, burst 5, plus the in-flight caps.
+It uses Traefik **v3** `QueryRegexp` (the proxy is `traefik:v3.8`). If an IP
+allowlist is ever added back, it must go on this router too, or SQL requests
+bypass it.
 
 ```
 traefik.http.middlewares.ahl-ratelimit-sql.ratelimit.average=1
@@ -126,11 +126,11 @@ traefik.http.middlewares.ahl-ratelimit-sql.ratelimit.period=1s
 traefik.http.middlewares.ahl-ratelimit-sql.ratelimit.burst=5
 traefik.http.routers.ahl-sql.rule=Host(`ahl.ryancheley.com`) && (QueryRegexp(`sql`, `.+`) || QueryRegexp(`_where`, `.+`))
 traefik.http.routers.ahl-sql.priority=1000
-traefik.http.routers.ahl-sql.entrypoints=https
+traefik.http.routers.ahl-sql.entryPoints=https
 traefik.http.routers.ahl-sql.tls=true
 traefik.http.routers.ahl-sql.tls.certresolver=letsencrypt
 traefik.http.routers.ahl-sql.service=https-0-mssws0kogo8og4go044ogswo
-traefik.http.routers.ahl-sql.middlewares=ahl-allow,ahl-inflight-all,ahl-inflight-ip,ahl-ratelimit-sql,gzip
+traefik.http.routers.ahl-sql.middlewares=ahl-inflight-all,ahl-inflight-ip,ahl-ratelimit-sql,gzip
 ```
 
 The entrypoint, cert resolver and service name match the existing HTTPS router
