@@ -1,15 +1,15 @@
 # Adding a table to the games.db
 
-The Django app that wraps the `games.db` is only meant as a helper to manage the 
-data in those tables when neccessary. Because of that any new table(s) added to 
-`games.db` need to be added via SQLite and not through the Django `manage.py` 
-process that makes migrations and the applies the migrations. 
+The Django app that wraps the `games.db` is only meant as a helper to manage the
+data in those tables when neccessary. Because of that any new table(s) added to
+`games.db` need to be added via SQLite and not through the Django `manage.py`
+process that makes migrations and the applies the migrations.
 
 I did this for a reason, but I'm not sure why.
 
 ## An Example
 
-When the table `team_date_point` was added the table had to be created in the 
+When the table `team_date_point` was added the table had to be created in the
 `games.db` database with this command
 
 ```sql
@@ -35,6 +35,6 @@ Once the table was in the `games.db` database then I [added a new model](https:/
 
 and [added the model to the admin](https://github.com/ryancheley/ahl/blob/0bc92782a6f24eba9d02c9ebcb844c9077fe0a48/games/admin.py#L25)
 
-I might look at making table additions easier using the Django process in the 
+I might look at making table additions easier using the Django process in the
 future, but honesly, given the number of times tables will need to be added,
 I'm not sure it's worth it
