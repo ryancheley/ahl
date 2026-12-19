@@ -1,7 +1,8 @@
 name: Dependabot auto-merge
 
-# required for a writable token on Dependabot PRs; this job checks out no PR-controlled code
-on: pull_request_target  # zizmor: ignore[dangerous-triggers]
+# Dependabot-triggered pull_request runs honor the job's permissions block;
+# pull_request_target is blocked by default on public repos
+on: pull_request
 
 permissions: {}
 
