@@ -6,8 +6,8 @@ and the host stays fine.
 
 Layers, outermost first:
 
-1. **Cloudflare (optional)**: caches pages (they send `Cache-Control: public, max-age=3600`).
-2. **Traefik**: per-IP rate limit, per-IP and global in-flight caps, stricter limit for ad-hoc SQL. Previews get the same limits from `plugins/hardening.py` instead (`docs/previews.md`).
+1. **Cloudflare** (proxied since 2026-12-24): per-IP rate limit on `/my_database` at the edge, TLS, and caching once a Cache Rule is added (pages send `Cache-Control: public, max-age=3600`).
+2. **Traefik**: per-client rate limit (keyed on `CF-Connecting-IP`), per-IP and global in-flight caps, stricter limit for ad-hoc SQL. Previews get the same limits from `plugins/hardening.py` instead (`docs/previews.md`).
 3. **Container limits**: a runaway can use at most 1.5 CPUs and 768 MB.
 4. **Datasette settings**: 2 SQL threads, 500 ms per query, 1000 rows max.
 5. **Plugins**: SQLite size caps, Monte Carlo work cached and off the event loop, bounded params.
@@ -94,12 +94,14 @@ ryancheley/infra#73 once these limits were in place). The limits:
 traefik.http.middlewares.ahl-ratelimit.ratelimit.average=10
 traefik.http.middlewares.ahl-ratelimit.ratelimit.period=1s
 traefik.http.middlewares.ahl-ratelimit.ratelimit.burst=40
+traefik.http.middlewares.ahl-ratelimit.ratelimit.sourcecriterion.requestheadername=CF-Connecting-IP
 traefik.http.middlewares.ahl-inflight-ip.inflightreq.amount=4
+traefik.http.middlewares.ahl-inflight-ip.inflightreq.sourcecriterion.requestheadername=CF-Connecting-IP
 traefik.http.middlewares.ahl-inflight-all.inflightreq.amount=24
 traefik.http.middlewares.ahl-inflight-all.inflightreq.sourcecriterion.requesthost=true
 ```
 
-- **`ratelimit` 10/s, burst 40, per client IP.** A page view is the HTML plus a few
+- **`ratelimit` 10/s, burst 40, per client IP** (see [Cloudflare](#cloudflare) for how the client is identified). A page view is the HTML plus a few
   static assets (the playoffs page adds two JSON fetches), so a person opening
   several tabs stays well inside the burst. Sustained scripted traffic above 10/s gets 429s.
 - **`inflight-ip` 4.** One IP can't hold more than 4 requests open. Hostile SQL
@@ -124,6 +126,7 @@ bypass it.
 traefik.http.middlewares.ahl-ratelimit-sql.ratelimit.average=1
 traefik.http.middlewares.ahl-ratelimit-sql.ratelimit.period=1s
 traefik.http.middlewares.ahl-ratelimit-sql.ratelimit.burst=5
+traefik.http.middlewares.ahl-ratelimit-sql.ratelimit.sourcecriterion.requestheadername=CF-Connecting-IP
 traefik.http.routers.ahl-sql.rule=Host(`ahl.ryancheley.com`) && (QueryRegexp(`sql`, `.+`) || QueryRegexp(`_where`, `.+`))
 traefik.http.routers.ahl-sql.priority=1000
 traefik.http.routers.ahl-sql.entryPoints=https
@@ -138,18 +141,39 @@ in the infra file.
 
 ### Cloudflare
 
-If DNS for the site is proxied through Cloudflare (orange cloud), Traefik sees
-Cloudflare's IPs, so the per-IP limits above become per-edge-node limits. In that
-case, add
-`...sourcecriterion.requestheadername=CF-Connecting-IP` to `ahl-ratelimit`,
-`ahl-ratelimit-sql`, and `ahl-inflight-ip`, and **only** if the origin firewall
-accepts traffic from Cloudflare IP ranges alone (otherwise the header can be spoofed).
+`ahl.ryancheley.com` is proxied through Cloudflare (orange cloud) since
+2026-12-24 (ryancheley/infra#106). The zone lives in the infra repo's
+`cloudflare/` module: records in `dns.tf`, rules in `rulesets.tf`, SSL mode
+Full (strict). Change it there and `just apply cloudflare`, not in the dashboard.
 
-Cloudflare in front is worth it here: the data changes once a day, and pages now
-send `public, max-age=3600`. Add a Cache Rule marking `ahl.ryancheley.com/*`
-"Eligible for cache" (Cloudflare doesn't cache HTML by default) and repeat hits
-never reach the server. A free-plan rate-limiting rule on URLs containing `sql=`
-covers the expensive path at the edge.
+**Client identification.** Behind the proxy Traefik sees Cloudflare edge IPs, so
+without help every visitor on the same edge node shares one bucket (after the
+proxy went live, 60 parallel requests got `max connections reached: 4` from
+Traefik before Cloudflare's own limit fired). `ahl-ratelimit`, `ahl-ratelimit-sql`
+and `ahl-inflight-ip` therefore key on `CF-Connecting-IP` (ryancheley/infra#107).
+`ahl-inflight-all` stays keyed by host.
+
+The origin firewall still accepts 80/443 from anywhere, so a client that connects
+to the server IP directly can forge `CF-Connecting-IP` and dodge the per-client
+limits. Requests without the header share one bucket, and `ahl-inflight-all`
+caps the whole site regardless. Closing this means limiting 80/443 to Cloudflare's
+ranges, which would break the DNS-only hosts on h-web-p-002 (including the
+`*.ahl` preview wildcard), so it hasn't been done.
+
+**Edge rate limit.** The Free plan's one rate-limiting rule blocks an IP for 10 s
+after 50 requests in 10 s on paths starting `/my_database` (table pages and
+`?sql=`). Free rules can only match the path (no host or query string), so it
+can't single out `sql=`. No other host in the zone serves that path. A blocked
+client gets Cloudflare's `error code: 1015` page with status 429.
+
+**Previews stay DNS-only.** `*.ahl.ryancheley.com` is two levels deep, beyond the
+free Universal SSL certificate, so proxying it would break HTTPS. Previews keep
+their in-app limits (`plugins/hardening.py`).
+
+**Not done yet: caching.** The data changes once a day and pages send
+`public, max-age=3600`, but Cloudflare doesn't cache HTML by default. A Cache Rule
+marking `ahl.ryancheley.com/*` "Eligible for cache" would keep repeat hits off the
+server.
 
 ## Container limits (Coolify → Resource Limits)
 
