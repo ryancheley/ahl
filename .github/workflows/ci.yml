@@ -22,6 +22,11 @@ jobs:
         with:
           python-version: "3.15"
 
+      # uv run re-locks silently, so a pyproject bump with a stale uv.lock
+      # (what the Docker image installs) would otherwise pass.
+      - name: Check uv.lock
+        run: uv lock --check
+
       - name: Ruff
         run: uv run --extra dev ruff check .
 
